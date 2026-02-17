@@ -1,0 +1,97 @@
+name: 'Test Quality Linter'
+description: 'Detect garbage tests: tautological assertions, empty tests, weak coverage, and more'
+author: 'gpradofe'
+
+inputs:
+  language:
+    description: 'Language to lint: python, rust, typescript, or auto (detect all)'
+    required: false
+    default: 'auto'
+  test-paths:
+    description: 'Comma-separated paths to test directories'
+    required: false
+    default: ''
+  source-paths:
+    description: 'Comma-separated paths to source directories (for ratio check)'
+    required: false
+    default: ''
+  coverage-file:
+    description: 'Path to coverage report (lcov, cobertura XML, or coverage.json)'
+    required: false
+    default: ''
+  min-coverage:
+    description: 'Minimum coverage percentage'
+    required: false
+    default: '90'
+  min-assertions:
+    description: 'Minimum assertions per test (warn below this)'
+    required: false
+    default: '2'
+  fail-on-warnings:
+    description: 'Treat warnings as errors'
+    required: false
+    default: 'false'
+
+outputs:
+  errors:
+    description: 'Number of errors found'
+    value: ${{ steps.lint.outputs.errors }}
+  warnings:
+    description: 'Number of warnings found'
+    value: ${{ steps.lint.outputs.warnings }}
+  summary:
+    description: 'Markdown summary of findings'
+    value: ${{ steps.lint.outputs.summary }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Run Test Quality Linter
+      id: lint
+      shell: bash
+      run: |
+        python "${{ github.action_path }}/scripts/lint_tests.py" \
+          --language "${{ inputs.language }}" \
+          --test-paths "${{ inputs.test-paths }}" \
+          --source-paths "${{ inputs.source-paths }}" \
+          --coverage-file "${{ inputs.coverage-file }}" \
+          --min-coverage "${{ inputs.min-coverage }}" \
+          --min-assertions "${{ inputs.min-assertions }}" \
+          ${{ inputs.fail-on-warnings == 'true' && '--fail-on-warnings' || '' }}
+
+    - name: Comment on PR
+      if: github.event_name == 'pull_request' && always()
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const summaryFile = '${{ runner.temp }}/test-lint-summary.md';
+          if (fs.existsSync(summaryFile)) {
+            const body = fs.readFileSync(summaryFile, 'utf8');
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body.includes('<!-- test-quality-linter -->'));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+          }
